@@ -1,5 +1,6 @@
 import requests
 import os
+from collections import Counter
 from dotenv import load_dotenv
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -10,7 +11,7 @@ headers = {"X-Api-Key": os.getenv("DINING_API_KEY")}
 berg_name = "Annenberg Hall"
 
 today = datetime.now(ZoneInfo("America/New_York")).date()
-wanted_dates = {today + timedelta(days=offset) for offset in range(4)}
+wanted_dates = tuple(today + timedelta(days=offset) for offset in range(3))
 
 # Get location ID of Annenberg
 locations = requests.get(base_url+"/locations", headers=headers).json()
@@ -39,8 +40,9 @@ def parse_recipe(recipe):
     return parsed
 
 
-def fetch_meals():
+def fetch_meals(new_only=True):
     meals = []
+    recipe_day_counts = Counter()
     for date in wanted_dates:
         response = requests.get(
             "https://go.apis.huit.harvard.edu/ats/dining/v3/recipes",
@@ -49,10 +51,18 @@ def fetch_meals():
             timeout=15,
         )
         response.raise_for_status()
-        meals.extend(parse_recipe(recipe) for recipe in response.json())
+        daily_recipes = response.json()
+        recipe_day_counts.update({recipe["Recipe_Number"] for recipe in daily_recipes})
+        meals.extend(daily_recipes)
 
-    parsed_meals = [parse_recipe(recipe) for recipe in meals]
-    return parsed_meals
+    if new_only:
+        return [
+            parse_recipe(recipe)
+            for recipe in meals
+            if recipe_day_counts[recipe["Recipe_Number"]] <= 2
+        ]
+
+    return [parse_recipe(recipe) for recipe in meals]
 
 
 def main():
