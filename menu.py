@@ -75,6 +75,8 @@ def render_menu():
             continue
         if category.casefold() == "veg,vegan":
             category = "Vegetarian/Vegan"
+        if category.casefold() == "sand/deli":
+            category = "Sandwich/Deli"
         if category.casefold() == "brain break":
             meal = "Brain Break"
             category = "Brain Break"

@@ -8,6 +8,7 @@ def render_header():
     st.set_page_config(
         page_title="BergDaily",
         page_icon=images / "favicon.png",
+        initial_sidebar_state="collapsed",
     )
     st.logo(images / "logo.png", size="large")
     st.html("""
