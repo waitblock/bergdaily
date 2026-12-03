@@ -32,6 +32,13 @@ def render_header():
     st.title("BergDaily")
 
 
+@st.cache_data(ttl=900, show_spinner="Loading menu...")
+def load_menu():
+    from fetch import fetch_meals
+
+    return fetch_meals()
+
+
 def show_menu():
     from menu import render_menu
 

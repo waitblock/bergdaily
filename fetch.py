@@ -10,9 +10,6 @@ base_url = "https://go.apis.huit.harvard.edu/ats/dining/v3"
 headers = {"X-Api-Key": os.getenv("DINING_API_KEY")}
 berg_name = "Annenberg Hall"
 
-today = datetime.now(ZoneInfo("America/New_York")).date()
-wanted_dates = tuple(today + timedelta(days=offset) for offset in range(3))
-
 # Get location ID of Annenberg
 locations = requests.get(base_url+"/locations", headers=headers).json()
 berg_id = None
@@ -41,6 +38,8 @@ def parse_recipe(recipe):
 
 
 def fetch_meals(new_only=True):
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    wanted_dates = tuple(today + timedelta(days=offset) for offset in range(3))
     meals = []
     recipe_day_counts = Counter()
     for date in wanted_dates:

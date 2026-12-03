@@ -1,19 +1,61 @@
+import json
+import string
 from datetime import datetime, time, timedelta
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 import streamlit as st
 from requests import RequestException
-import string
+from app import load_menu
 
 
 DIET_CODE_COLORS = {"VGT": "orange", "VGN": "green", "HAL": "blue"}
+DIET_CODES = {
+    "Vegetarian": {"VGT", "VGN"},
+    "Vegan": {"VGN"},
+    "Halal": {"HAL"},
+}
+DIET_BADGE_CODES = {"Vegetarian": "VGT", "Vegan": "VGN", "Halal": "HAL"}
+ALLERGEN_OPTIONS = (
+    "Crustacean Shellfish",
+    "Eggs",
+    "Fish",
+    "Milk",
+    "Peanuts",
+    "Soybeans",
+    "Tree Nuts",
+    "Wheat",
+)
+FILTER_COOKIE_NAME = "bergdaily_menu_filters"
+write_filter_cookie = st.components.v2.component(
+    "bergdaily_write_filter_cookie",
+    js="""
+    export default function ({ data }) {
+        const value = encodeURIComponent(JSON.stringify(data.preferences));
+        const secure = window.location.protocol === "https:" ? "; Secure" : "";
+        document.cookie = `${data.name}=${value}; Max-Age=31536000; Path=/; SameSite=Lax${secure}`;
+    }
+    """,
+)
 
 
-@st.cache_data(ttl=900, show_spinner="Loading menu...")
-def load_menu():
-    from fetch import fetch_meals
+def restore_menu_filters():
+    cookie = st.context.cookies.get(FILTER_COOKIE_NAME, "")
+    try:
+        preferences = json.loads(unquote(cookie))
+    except ValueError:
+        preferences = {}
+    if not isinstance(preferences, dict):
+        preferences = {}
 
-    return fetch_meals()
+    for key, options in (("menu_diets", DIET_CODES), ("menu_allergens", ALLERGEN_OPTIONS)):
+        if key not in st.session_state:
+            saved = preferences.get(key)
+            st.session_state[key] = [option for option in options if option in saved] if isinstance(saved, list) else []
+
+
+def mark_menu_filters_changed():
+    st.session_state.menu_filters_changed = True
 
 
 def parse_serve_date(recipe):
@@ -22,6 +64,34 @@ def parse_serve_date(recipe):
         return datetime.fromisoformat(value.replace("Z", "+00:00")).date()
     except ValueError:
         return datetime.strptime(value.split()[0], "%m/%d/%Y").date()
+
+
+def recipe_diet_codes(recipe):
+    codes = recipe.get("Recipe_Web_Codes") or []
+    if isinstance(codes, str):
+        codes = codes.split()
+    return dict.fromkeys(code.strip().upper() for code in codes if code.strip())
+
+
+def matches_menu_filters(recipe, required_diets, excluded_allergens):
+    if required_diets:
+        codes = recipe_diet_codes(recipe)
+        if any(DIET_CODES[diet].isdisjoint(codes) for diet in required_diets):
+            return False
+
+    if not excluded_allergens:
+        return True
+
+    reported = recipe.get("Allergens")
+    if reported is None:
+        return False
+    allergens = {
+        label.strip().casefold() for label in reported.split(",") if label.strip()
+    }
+    # The API uses an empty string when it reports no allergens.
+    if not allergens and not (recipe.get("Ingredient_List") or "").strip():
+        return False
+    return excluded_allergens.isdisjoint(allergens)
 
 
 def render_menu():
@@ -49,6 +119,57 @@ def render_menu():
         st.error("Could not load the Annenberg menu. Try again in a moment.")
         return
 
+    if "menu_diets" not in st.session_state or "menu_allergens" not in st.session_state:
+        restore_menu_filters()
+
+    with st.popover("Filters", icon=":material/filter_list:"):
+        required_diets = st.multiselect(
+            "Dietary restrictions",
+            list(DIET_CODES),
+            placeholder="Any diet",
+            help="Dishes must match every selected restriction.",
+            key="menu_diets",
+            on_change=mark_menu_filters_changed,
+            persist_state="session",
+        )
+        selected_allergens = st.multiselect(
+            "Allergens to avoid",
+            ALLERGEN_OPTIONS,
+            placeholder="Select allergens",
+            key="menu_allergens",
+            on_change=mark_menu_filters_changed,
+            persist_state="session",
+        )
+        if selected_allergens:
+            st.caption(
+                "Filters use the allergens reported in the dining feed. "
+                "Check the [Harvard Dining menu](https://www.dining.harvard.edu/weeks-undergraduate-menus) "
+                "for full ingredient listings and ask dining staff about cross-contact."
+            )
+
+    filter_badges = []
+    for diet in required_diets:
+        code = DIET_BADGE_CODES[diet]
+        color = DIET_CODE_COLORS[code]
+        filter_badges.append(f":{color}-badge[{diet} ({code})]")
+    filter_badges.extend(f":gray-badge[Avoid {allergen.lower()}]" for allergen in selected_allergens)
+    if filter_badges:
+        st.markdown("**Active filters:** " + " ".join(filter_badges))
+
+    if st.session_state.pop("menu_filters_changed", False):
+        write_filter_cookie(
+            data={
+                "name": FILTER_COOKIE_NAME,
+                "preferences": {
+                    "menu_diets": required_diets,
+                    "menu_allergens": selected_allergens,
+                },
+            },
+            key="menu_filter_cookie_writer",
+            height=0,
+        )
+    excluded_allergens = {allergen.casefold() for allergen in selected_allergens}
+
     meals = {meal: {} for meal in ("Breakfast", "Lunch", "Dinner", "Brain Break")}
     excluded_categories = ["salad bar", "whole grain pasta bar"]
     excluded_items = {
@@ -63,6 +184,8 @@ def render_menu():
 
     for recipe in recipes:
         if parse_serve_date(recipe) != day:
+            continue
+        if not matches_menu_filters(recipe, required_diets, excluded_allergens):
             continue
 
         name = recipe["Recipe_Print_As_Name"]
@@ -105,7 +228,10 @@ def render_menu():
     for tab, categories in zip(meal_tabs, meals.values()):
         with tab:
             if not categories:
-                st.caption("No items listed for this meal.")
+                if required_diets or excluded_allergens:
+                    st.caption("No items match the selected filters for this meal.")
+                else:
+                    st.caption("No items listed for this meal.")
 
             for category, dishes in categories.items():
                 if category != "Brain Break":
@@ -127,8 +253,7 @@ def render_menu():
                         if details:
                             st.caption(" ".join(details))
 
-                        codes = recipe.get("Recipe_Web_Codes") or []
-                        unique_codes = dict.fromkeys(code.strip().upper() for code in codes if code.strip())
+                        unique_codes = recipe_diet_codes(recipe)
                         if unique_codes:
                             badges = [f":{DIET_CODE_COLORS.get(code, 'gray')}-badge[{code}]" for code in unique_codes]
                             st.markdown(" ".join(badges))
