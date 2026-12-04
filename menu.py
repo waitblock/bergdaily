@@ -52,6 +52,8 @@ def restore_menu_filters():
         if key not in st.session_state:
             saved = preferences.get(key)
             st.session_state[key] = [option for option in options if option in saved] if isinstance(saved, list) else []
+    if "menu_show_carbohydrates" not in st.session_state:
+        st.session_state.menu_show_carbohydrates = preferences.get("menu_show_carbohydrates") is True
 
 
 def mark_menu_filters_changed():
@@ -119,7 +121,7 @@ def render_menu():
         st.error("Could not load the Annenberg menu. Try again in a moment.")
         return
 
-    if "menu_diets" not in st.session_state or "menu_allergens" not in st.session_state:
+    if not all(key in st.session_state for key in ("menu_diets", "menu_allergens", "menu_show_carbohydrates")):
         restore_menu_filters()
 
     with st.popover("Filters", icon=":material/filter_list:"):
@@ -146,6 +148,12 @@ def render_menu():
                 "Check the [Harvard Dining menu](https://www.dining.harvard.edu/weeks-undergraduate-menus) "
                 "for full ingredient listings and ask dining staff about cross-contact."
             )
+        show_carbohydrates = st.checkbox(
+            "Show carbohydrates",
+            key="menu_show_carbohydrates",
+            on_change=mark_menu_filters_changed,
+            persist_state="session",
+        )
 
     filter_badges = []
     for diet in required_diets:
@@ -163,6 +171,7 @@ def render_menu():
                 "preferences": {
                     "menu_diets": required_diets,
                     "menu_allergens": selected_allergens,
+                    "menu_show_carbohydrates": show_carbohydrates,
                 },
             },
             key="menu_filter_cookie_writer",
@@ -245,10 +254,17 @@ def render_menu():
                     with columns[column_index].container(border=True, gap="xxsmall", height="stretch"):
                         st.markdown(f"**{recipe['Recipe_Print_As_Name']}**")
 
-                        details = []
+                        nutrition = []
                         calories = recipe.get("Calories")
                         if calories is not None and str(calories).strip():
-                            details.append(f"{calories} calories")
+                            nutrition.append(f"{calories} calories")
+                        if show_carbohydrates and recipe.get("Total_Carb") is not None:
+                            carbohydrates = str(recipe["Total_Carb"]).strip()
+                            if carbohydrates:
+                                if carbohydrates.replace(".", "", 1).isdecimal():
+                                    carbohydrates += " g"
+                                nutrition.append(f"{carbohydrates} carbs")
+                        details = [" · ".join(nutrition)] if nutrition else []
                         serving_size = (recipe.get("Serving_Size") or "").strip().lower()
                         if serving_size:
                             details.append(f"({serving_size})")
