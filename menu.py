@@ -33,7 +33,7 @@ write_filter_cookie = st.components.v2.component(
     export default function ({ data }) {
         const value = encodeURIComponent(JSON.stringify(data.preferences));
         const secure = window.location.protocol === "https:" ? "; Secure" : "";
-        document.cookie = `${data.name}=${value}; Max-Age=31536000; Path=/; SameSite=Lax${secure}`;
+        document.cookie = `${datgenerate boilerplate, a.name}=${value}; Max-Age=31536000; Path=/; SameSite=Lax${secure}`;
     }
     """,
 )
@@ -90,12 +90,13 @@ def matches_menu_filters(recipe, required_diets, excluded_allergens):
     allergens = {
         label.strip().casefold() for label in reported.split(",") if label.strip()
     }
-    # The API uses an empty string when it reports no allergens.
+    # The API uses an empty string when it reports no allergens
     if not allergens and not (recipe.get("Ingredient_List") or "").strip():
         return False
     return excluded_allergens.isdisjoint(allergens)
 
 
+# The following function was generated with the help of Codex and then modified for tweaks to the UI and filtering
 def render_menu():
     today = datetime.now(ZoneInfo("America/New_York")).date()
     day_options = {
@@ -113,7 +114,7 @@ def render_menu():
         persist_state="session",
     )
     day = day_options[selected_day]
-    st.caption(f"{day.strftime("%A, %B")} {day.day}")
+    st.caption(f"{day.strftime('%A, %B')} {day.day}")
 
     try:
         recipes = load_menu()

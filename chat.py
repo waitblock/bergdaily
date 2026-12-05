@@ -29,7 +29,8 @@ MENU_CHAT_INSTRUCTIONS = (
 RECIPE_LOOKUP_INSTRUCTIONS = (
     "For ingredient or nutrition questions, use get_recipe_details with the dish IDs from "
     "the snapshot, matching the requested date and meal. If the same question also needs "
-    "menu information for other dishes, pass those IDs as menu_dish_ids."
+    "menu information for other dishes, pass those IDs as menu_dish_ids. Otherwise, omit "
+    "menu_dish_ids or pass null."
 )
 CHAT_MODEL = "openai/gpt-oss-20b"
 MAX_NUTRITION_DETAILS = 24
@@ -53,7 +54,7 @@ RECIPE_DETAILS_TOOL = {
                     "description": "Set true for ingredient questions and false when only nutrition is needed.",
                 },
                 "menu_dish_ids": {
-                    "type": "array",
+                    "type": ["array", "null"],
                     "items": {"type": "integer"},
                     "description": "Optional IDs of additional dishes whose menu summaries are needed in the answer.",
                 },
@@ -115,6 +116,7 @@ watch_chat_height = st.components.v2.component(
 )
 
 
+# The following function was generated with the help of Codex and then modified to change what was provided to the AI for context
 def menu_chat_context(today):
     menu = {}
     recipes_by_id = {}
@@ -161,6 +163,7 @@ def menu_chat_context(today):
     return context, recipes_by_id
 
 
+# The following function was generated with the help of Codex and then modified to include specific types of nutritional information
 def get_recipe_details(arguments, recipes_by_id, looked_up_ids_by_mode):
     try:
         request = json.loads(arguments)
@@ -261,6 +264,7 @@ def complete_chat(client, messages):
     return message.content or "No response returned."
 
 
+# The following function was generated with the help of Codex and then modified to include suggested questions users could click on
 def render_chat():
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
