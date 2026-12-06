@@ -11,8 +11,10 @@ from requests import RequestException
 from app import load_menu
 from menu import DIET_CODES, parse_serve_date, recipe_diet_codes
 
+# Load environment variables
 load_dotenv()
 
+# Instructions for the system prompt and recipe lookups for more specific questions
 MENU_CHAT_INSTRUCTIONS = (
     "You are BergDaily's assistant. Answer questions about the Annenberg Hall menu and dishes only. "
     "Use the conversation to interpret short follow-up questions. For an unrelated request, "
@@ -32,6 +34,8 @@ RECIPE_LOOKUP_INSTRUCTIONS = (
     "menu information for other dishes, pass those IDs as menu_dish_ids. Otherwise, omit "
     "menu_dish_ids or pass null."
 )
+
+# Specify model and recipe detail lookup tool
 CHAT_MODEL = "openai/gpt-oss-20b"
 MAX_NUTRITION_DETAILS = 24
 MAX_INGREDIENT_DETAILS = 8
@@ -78,6 +82,7 @@ NUTRITION_FIELDS = {
     "Protein": "protein",
 }
 
+# Component to dynamically change the size of the chat history to ensure the prompt box is always in view
 watch_chat_height = st.components.v2.component(
     "bergdaily_chat_height",
     js="""
@@ -117,9 +122,12 @@ watch_chat_height = st.components.v2.component(
 
 
 # The following function was generated with the help of Codex and then modified to change what was provided to the AI for context
+# Build a fresh menu snapshot for each user message and a dictionary mapping
+# dish IDs to their original recipes and summaries for tool lookups
 def menu_chat_context(today):
     menu = {}
     recipes_by_id = {}
+    # Create a compacted version of the menu that only includes the name, diet restrictions, and allergen information of meals
     try:
         for recipe in load_menu():
             date = parse_serve_date(recipe).isoformat()
@@ -146,6 +154,7 @@ def menu_chat_context(today):
                 dish_id = len(recipes_by_id) + 1
                 dishes[key] = {"id": dish_id, **dish}
                 recipes_by_id[dish_id] = (recipe, {"date": date, "meal": meal, **dish})
+    # If an error is thrown, clear the data; if the data is empty the chatbot will know to say the menu is unavailable
     except (RequestException, KeyError, ValueError):
         snapshot_menu = None
         recipes_by_id.clear()
@@ -164,7 +173,11 @@ def menu_chat_context(today):
 
 
 # The following function was generated with the help of Codex and then modified to include specific types of nutritional information
+# Provides the function for the tool that allows the chatbot to lookup more specific information about meals
+# Looked up IDs by mode is a dict with False (nutrition only) and True (nutrition & ingredients) key
+# that allows the program to track what the program has looked up
 def get_recipe_details(arguments, recipes_by_id, looked_up_ids_by_mode):
+    # Decode the model's tool arguments and check for a list of dish IDs
     try:
         request = json.loads(arguments)
     except json.JSONDecodeError:
@@ -172,6 +185,7 @@ def get_recipe_details(arguments, recipes_by_id, looked_up_ids_by_mode):
     if not isinstance(request, dict) or not isinstance(request.get("dish_ids"), list):
         return {"error": "Supply dish IDs from the menu snapshot."}
 
+    # Track unique dish IDs across tool calls, with a separate limit for each mode
     include_ingredients = request.get("include_ingredients") is True
     detail_limit = MAX_INGREDIENT_DETAILS if include_ingredients else MAX_NUTRITION_DETAILS
     looked_up_ids = looked_up_ids_by_mode.setdefault(include_ingredients, set())
@@ -190,6 +204,7 @@ def get_recipe_details(arguments, recipes_by_id, looked_up_ids_by_mode):
         looked_up_ids.add(dish_id)
         recipe, summary = entry
 
+        # Collect reported nutrient amounts and daily values when available
         nutrition = {}
         for field, label in NUTRITION_FIELDS.items():
             amount = recipe.get(field)
@@ -208,6 +223,7 @@ def get_recipe_details(arguments, recipes_by_id, looked_up_ids_by_mode):
             detail["ingredients"] = (recipe.get("Ingredient_List") or "").strip() or None
         details[dish_id] = detail
 
+    # Carry over summaries for other requested dishes because the second Groq request omits the full snapshot
     result = {"dishes": details}
     menu_ids = request.get("menu_dish_ids")
     if isinstance(menu_ids, list):
@@ -223,7 +239,9 @@ def get_recipe_details(arguments, recipes_by_id, looked_up_ids_by_mode):
     return result
 
 
+# Get a chat reply from Groq and fetch recipe details if the model requests them
 def complete_chat(client, messages):
+    # Determine the next meal using New York time
     now = datetime.now(ZoneInfo("America/New_York"))
     today = now.date().isoformat()
     local_time = now.time()
@@ -237,17 +255,20 @@ def complete_chat(client, messages):
         next_meal = "Breakfast tomorrow"
     next_meal_context = f"The next meal is {next_meal}."
 
+    # Send the menu snapshot and chat history to Groq
     context, recipes_by_id = menu_chat_context(today)
     request_messages = [{"role": "system", "content": f"{next_meal_context}\n\n{context}"}, *messages]
     tools = [RECIPE_DETAILS_TOOL] if recipes_by_id else []
     response = client.chat.completions.create(model=CHAT_MODEL, messages=request_messages, tools=tools)
     message = response.choices[0].message
     if message.tool_calls:
+        # Build a system prompt that directs the model to use the tool results
         final_context = (
             f"{MENU_CHAT_INSTRUCTIONS}\n\nToday in America/New_York is {today}. "
             f"{next_meal_context} "
             "Answer using the menu information in the tool results."
         )
+        # Run the lookups locally and share lookup limits across this reply
         looked_up_ids_by_mode = {}
         request_messages = [{"role": "system", "content": final_context}, *messages, message]
         for tool_call in message.tool_calls:
@@ -257,6 +278,7 @@ def complete_chat(client, messages):
                 "tool_call_id": tool_call.id,
                 "content": json.dumps(result, ensure_ascii=False, separators=(",", ":")),
             })
+        # Ask Groq for the final answer with further tool calls disabled
         response = client.chat.completions.create(
             model=CHAT_MODEL, messages=request_messages, tools=tools, tool_choice="none"
         )
@@ -265,22 +287,27 @@ def complete_chat(client, messages):
 
 
 # The following function was generated with the help of Codex and then modified to include suggested questions users could click on
+# Render the menu chat and handle questions and replies
 def render_chat():
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         st.info("Set GROQ_API_KEY to enable chat.")
         return
 
+    # Keep the conversation across Streamlit reruns
     if "messages" not in st.session_state:
         st.session_state.messages = []
     messages = st.session_state.messages
 
+    # Size the chat history to keep the input visible
     chat = st.container()
     with chat:
         size = watch_chat_height(
             key="chat_size",
+            # Gets data from previous session state of component, where available
             data=st.session_state.get("chat_size", {}).get("height", 320),
             default={"height": 320},
+            # Register height so the component returns it on the first render
             on_height_change=lambda: None,
             height=0,
         )
@@ -289,7 +316,9 @@ def render_chat():
         with history.chat_message(message["role"]):
             st.write(message["content"])
 
+    # Show suggested questions when the chat is empty
     suggested_prompt = None
+    # Create a single-element placeholder for suggested questions
     suggestions = history.empty()
     if not messages:
         with suggestions.container():
@@ -302,13 +331,16 @@ def render_chat():
                 if st.button(question, key=f"suggestion_{question}"):
                     suggested_prompt = question
 
+    # Handle typed and suggested questions the same way
     prompt = chat.chat_input("Ask a question") or suggested_prompt
     if prompt:
+        # If the user has already prompted the chatbot, clear the suggested questions placeholder
         suggestions.empty()
         messages.append({"role": "user", "content": prompt})
         with history.chat_message("user"):
             st.write(prompt)
 
+        # Show progress while Groq generates the reply and save successful answers
         with history.chat_message("assistant"):
             with st.spinner("Thinking..."):
                 try:

@@ -4,7 +4,9 @@ by Ethan Xu
 
 BergDaily is a dining app for first-years that allows users to view what's new on the menu each day in Annenberg Hall, and ask questions about the menu to a chatbot.
 
-**Video:** [insert link]
+**Github:** https://github.com/waitblock/bergdaily
+
+**Video:** https://youtu.be/kM-uf7eTPH8
 
 **Requirements/Setup:**
 - Python 3.14 (or compatible)

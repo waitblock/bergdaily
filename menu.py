@@ -8,7 +8,7 @@ import streamlit as st
 from requests import RequestException
 from app import load_menu
 
-
+# Specify values for UI display and filtering
 DIET_CODE_COLORS = {"VGT": "orange", "VGN": "green", "HAL": "blue"}
 DIET_CODES = {
     "Vegetarian": {"VGT", "VGN"},
@@ -26,6 +26,8 @@ ALLERGEN_OPTIONS = (
     "Tree Nuts",
     "Wheat",
 )
+
+# Component for saving filters into cookies
 FILTER_COOKIE_NAME = "bergdaily_menu_filters"
 write_filter_cookie = st.components.v2.component(
     "bergdaily_write_filter_cookie",
@@ -33,13 +35,14 @@ write_filter_cookie = st.components.v2.component(
     export default function ({ data }) {
         const value = encodeURIComponent(JSON.stringify(data.preferences));
         const secure = window.location.protocol === "https:" ? "; Secure" : "";
-        document.cookie = `${datgenerate boilerplate, a.name}=${value}; Max-Age=31536000; Path=/; SameSite=Lax${secure}`;
+        document.cookie = `${data.name}=${value}; Max-Age=31536000; Path=/; SameSite=Lax${secure}`;
     }
     """,
 )
 
-
+# Gets menu filters saved in cookies and applies them
 def restore_menu_filters():
+    # Reads cookie available from Streamlit and converts it into data the program can use
     cookie = st.context.cookies.get(FILTER_COOKIE_NAME, "")
     try:
         preferences = json.loads(unquote(cookie))
@@ -48,6 +51,7 @@ def restore_menu_filters():
     if not isinstance(preferences, dict):
         preferences = {}
 
+    # Update filters based on preferences in cookies
     for key, options in (("menu_diets", DIET_CODES), ("menu_allergens", ALLERGEN_OPTIONS)):
         if key not in st.session_state:
             saved = preferences.get(key)
@@ -56,10 +60,12 @@ def restore_menu_filters():
         st.session_state.menu_show_carbohydrates = preferences.get("menu_show_carbohydrates") is True
 
 
+# This function tells the app that a filter changed, and to save the current selections to the browser cookie
 def mark_menu_filters_changed():
     st.session_state.menu_filters_changed = True
 
 
+# Function for parsing the serve date into a date object
 def parse_serve_date(recipe):
     value = (recipe.get("Serve_Date") or recipe["serve_date"]).strip()
     try:
@@ -68,36 +74,45 @@ def parse_serve_date(recipe):
         return datetime.strptime(value.split()[0], "%m/%d/%Y").date()
 
 
+# Parse recipe diet codes into a structured format
 def recipe_diet_codes(recipe):
     codes = recipe.get("Recipe_Web_Codes") or []
     if isinstance(codes, str):
         codes = codes.split()
+    # Use dictionary keys to ensure that order of the badges is preserved
     return dict.fromkeys(code.strip().upper() for code in codes if code.strip())
 
 
+# Returns true/false for a recipe based on if the recipe matches the filters
 def matches_menu_filters(recipe, required_diets, excluded_allergens):
     if required_diets:
         codes = recipe_diet_codes(recipe)
+        # Reject recipes that fail any selected diet restriction
         if any(DIET_CODES[diet].isdisjoint(codes) for diet in required_diets):
             return False
 
+    # If there are no allergens being filtered, we can return true at this point
     if not excluded_allergens:
         return True
 
     reported = recipe.get("Allergens")
     if reported is None:
         return False
+    # Convert listed allergens to set for comparison
     allergens = {
         label.strip().casefold() for label in reported.split(",") if label.strip()
     }
     # The API uses an empty string when it reports no allergens
     if not allergens and not (recipe.get("Ingredient_List") or "").strip():
         return False
+    # Returns true if there is nothing in common between the allergens listed and the allergens filtered out
     return excluded_allergens.isdisjoint(allergens)
 
 
 # The following function was generated with the help of Codex and then modified for tweaks to the UI and filtering
+# Function for displaying the menu UI with Streamlit elements
 def render_menu():
+    # Date selector component
     today = datetime.now(ZoneInfo("America/New_York")).date()
     day_options = {
         "Today": today,
@@ -116,15 +131,18 @@ def render_menu():
     day = day_options[selected_day]
     st.caption(f"{day.strftime('%A, %B')} {day.day}")
 
+    # Load in menu data from app.py
     try:
         recipes = load_menu()
     except (RequestException, KeyError, ValueError):
         st.error("Could not load the Annenberg menu. Try again in a moment.")
         return
 
+    # Add filters to session state, with data from cookies if saved
     if not all(key in st.session_state for key in ("menu_diets", "menu_allergens", "menu_show_carbohydrates")):
         restore_menu_filters()
 
+    # Filter selector component
     with st.popover("Filters", icon=":material/filter_list:"):
         required_diets = st.multiselect(
             "Dietary restrictions",
@@ -156,6 +174,7 @@ def render_menu():
             persist_state="session",
         )
 
+    # Component to show active filters
     filter_badges = []
     for diet in required_diets:
         code = DIET_BADGE_CODES[diet]
@@ -165,6 +184,8 @@ def render_menu():
     if filter_badges:
         st.markdown("**Active filters:** " + " ".join(filter_badges))
 
+    # Updates cookies on rerun, which happens automatically when a widget changes
+    # Clear the change flag as we read so we don't rewrite if nothing changes on the next rerun
     if st.session_state.pop("menu_filters_changed", False):
         write_filter_cookie(
             data={
@@ -180,6 +201,7 @@ def render_menu():
         )
     excluded_allergens = {allergen.casefold() for allergen in selected_allergens}
 
+    # Set values for menu display and define excluded categories/items from the display
     meals = {meal: {} for meal in ("Breakfast", "Lunch", "Dinner", "Brain Break")}
     excluded_categories = ["salad bar", "whole grain pasta bar"]
     excluded_items = {
@@ -192,6 +214,7 @@ def render_menu():
         "whipped topping",
     }
 
+    # Convert raw data into format usable by the app for displaying items
     for recipe in recipes:
         if parse_serve_date(recipe) != day:
             continue
@@ -236,6 +259,7 @@ def render_menu():
     else:
         default_meal = "Brain Break"
 
+    # Define the tabs for changing meals
     meal_tabs = st.tabs(list(meals), default=default_meal, key="menu_meal_tabs")
     for tab, categories in zip(meal_tabs, meals.values()):
         with tab:
@@ -245,6 +269,7 @@ def render_menu():
                 else:
                     st.caption("No items listed for this meal.")
 
+            # Actually display the items for the selected meal
             for category, dishes in categories.items():
                 if category != "Brain Break":
                     st.subheader(category)
